@@ -74,6 +74,11 @@ function processSpaceHash(): string {
       }).trim().toLowerCase();
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(bootSession)) return UNKNOWN_PROCESS_SPACE;
       parts.push(bootSession);
+    } else if (process.platform === "win32") {
+      // Windows has one PID space per host (no PID namespaces), across reboots
+      // too. A reused PID is caught by the start-time check in owner-proof, so
+      // the host name alone names the space.
+      parts.push("win32");
     } else {
       return UNKNOWN_PROCESS_SPACE;
     }

@@ -26,6 +26,8 @@ function probe(overrides: Partial<ProcessProbe> & {
 } = {}): ProcessProbe {
   const { alive = [], groups = [], starts = {}, ...rest } = overrides;
   return {
+    // Pinned so the win32 unknown-stamp fallback does not depend on the test host.
+    platform: "linux",
     bootId: "current-boot", host: "host-a", processSpace: "space-a",
     pidExists: pid => alive.includes(pid),
     processGroupExists: group => groups.includes(group),
