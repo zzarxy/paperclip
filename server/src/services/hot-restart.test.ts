@@ -136,6 +136,25 @@ describe("hot-restart path compatibility", () => {
     ).resolves.toBe("2026-08-01T01:02:03.456Z");
   });
 
+  it("reads a Windows start time that StartTime denies through CIM, with a longer timeout", async () => {
+    await expect(
+      readProcessStartedAt(791, {
+        platform: "win32",
+        runCommand: async (_command, args, options) => {
+          expect(args.at(-1)).toContain("Get-CimInstance Win32_Process -Filter 'ProcessId=791'");
+          expect(options?.timeoutMs).toBeGreaterThanOrEqual(10_000);
+          return "2026-08-01T01:02:05.000Z\n";
+        },
+      }),
+    ).resolves.toBe("2026-08-01T01:02:05.000Z");
+  });
+
+  it.runIf(process.platform === "win32")("reads the real start time of a system process", async () => {
+    // PID 4 is the System process: Get-Process StartTime is access-denied for it.
+    const started = await readProcessStartedAt(4);
+    expect(Number.isFinite(Date.parse(started ?? ""))).toBe(true);
+  });
+
   it("falls back from Windows PowerShell to pwsh", async () => {
     const commands: string[] = [];
     await expect(

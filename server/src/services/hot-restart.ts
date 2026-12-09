@@ -14,7 +14,11 @@ const HOT_RESTART_LOCK_SUFFIX = ".lock";
 const HOT_RESTART_LOCK_STALE_MS = 30_000;
 const HOT_RESTART_LOCK_TIMEOUT_MS = 10_000;
 
-type ProcessCommandRunner = (command: string, args: string[]) => Promise<string>;
+type ProcessCommandRunner = (command: string, args: string[], options?: { timeoutMs?: number }) => Promise<string>;
+
+/** PowerShell often needs several seconds to start on a loaded Windows host; at
+ * 1.5 s the probe timed out and an unreadable start kept a dead run "alive". */
+const WINDOWS_PROCESS_PROBE_TIMEOUT_MS = 10_000;
 
 export type HotRestartIntentRun = {
   runId: string;
@@ -156,14 +160,14 @@ function isProcessAlive(pid: number) {
   }
 }
 
-function runProcessCommand(command: string, args: string[]) {
+function runProcessCommand(command: string, args: string[], options: { timeoutMs?: number } = {}) {
   return new Promise<string>((resolve, reject) => {
     execFile(
       command,
       args,
       {
         encoding: "utf8",
-        timeout: 1_500,
+        timeout: options.timeoutMs ?? 1_500,
         windowsHide: true,
       },
       (error, stdout) => {
@@ -200,10 +204,15 @@ export async function readProcessStartedAt(
   }
 
   if (platform === "win32") {
+    // StartTime throws "access denied" for processes of other sessions (a PID
+    // reused by a service), which left the old run's owner unprovable. The CIM
+    // creation date is readable for every process without elevation.
     const script = [
       `$process = Get-Process -Id ${pid} -ErrorAction Stop`,
-      "$process.StartTime.ToUniversalTime().ToString('o')",
+      "try { $process.StartTime.ToUniversalTime().ToString('o') } catch { " +
+        `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction Stop).CreationDate.ToUniversalTime().ToString('o') }`,
     ].join("; ");
+    const probeOptions = { timeoutMs: WINDOWS_PROCESS_PROBE_TIMEOUT_MS };
     let stdout: string;
     try {
       stdout = await runCommand("powershell.exe", [
@@ -212,7 +221,7 @@ export async function readProcessStartedAt(
         "-NonInteractive",
         "-Command",
         script,
-      ]);
+      ], probeOptions);
     } catch {
       stdout = await runCommand("pwsh.exe", [
         "-NoLogo",
@@ -220,7 +229,7 @@ export async function readProcessStartedAt(
         "-NonInteractive",
         "-Command",
         script,
-      ]);
+      ], probeOptions);
     }
     const startedAt = asDateString(stdout.trim());
     if (!startedAt) {
