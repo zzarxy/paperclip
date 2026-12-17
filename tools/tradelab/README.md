@@ -22,3 +22,8 @@ This branch keeps small fixes as commits on top of that release commit.
 ## Updating to a new release
 `git fetch upstream`, rebase `tradelab` onto the new release commit, set `BASE`, `npm install` the release in the app,
 then deploy again.
+
+## Upgrade script and watchdog (outside this repo)
+`upgrade-paperclip.ps1 -Version <release>` next to the install does stop → cold DB copy → npm install → deploy → start.
+A Task Scheduler watchdog (`watchdog.ps1`) restarts a dead server and pauses agents while the model API is unreachable;
+pauses rely on the agent-execution-stop fix in this branch.
