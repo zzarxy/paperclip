@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const BASE = "1ffe1fecb0d2dab06987d89069fe502842f75d9b"; // v2026.1202.0
+const BASE = "39ab339c76103f7731d7c6a9e81910985f3516a5"; // v2026.1214.0
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -58,7 +58,7 @@ if (flag("--restore")) {
 
 const installedCommit = JSON.parse(fs.readFileSync(path.join(install, "server/dist/build-info.json"), "utf8")).commit;
 if (installedCommit !== BASE) {
-  console.error(`Installed server is ${installedCommit}, this overlay is for ${BASE}. Rebase the tradelab branch first.`);
+  console.error(`Installed server is ${installedCommit}, this overlay is for ${BASE}. Rebase the tradelab branch first. After an npm update move the old tradelab-overlay-backup aside first.`);
   process.exit(1);
 }
 
