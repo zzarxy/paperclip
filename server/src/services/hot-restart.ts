@@ -241,6 +241,32 @@ export async function readProcessStartedAt(
   return null;
 }
 
+/**
+ * Windows only: true when `pid` is no longer in the process list although
+ * `process.kill(pid, 0)` still succeeds. An exited process whose handle some
+ * other program still holds stays openable ("zombie"), and its start time can
+ * no longer be read, so the PID looked alive forever and blocked agent pauses.
+ * Returns false when the process is listed, on other platforms, and when the
+ * list itself cannot be read (unknown is never treated as exited).
+ */
+export async function isExitedWindowsProcess(
+  pid: number,
+  options: { platform?: NodeJS.Platform; runCommand?: ProcessCommandRunner } = {},
+) {
+  if ((options.platform ?? process.platform) !== "win32" || !Number.isInteger(pid) || pid <= 0) return false;
+  const runCommand = options.runCommand ?? runProcessCommand;
+  let stdout: string;
+  try {
+    stdout = await runCommand("tasklist.exe", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+      { timeoutMs: WINDOWS_PROCESS_PROBE_TIMEOUT_MS });
+  } catch {
+    return false;
+  }
+  if (stdout.includes(`","${pid}",`)) return false;
+  // tasklist prints an INFO line (localized) and no CSV rows when nothing matches.
+  return !stdout.includes("\",\"");
+}
+
 export function isObservedHotRestartTargetAlive(
   intent: HotRestartIntent,
   observation: {

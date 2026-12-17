@@ -1,4 +1,4 @@
-import { readProcessStartedAt } from "./hot-restart.js";
+import { isExitedWindowsProcess, readProcessStartedAt } from "./hot-restart.js";
 import { readLeaseReleaseDeferral } from "./environment-lease-release-deferral.js";
 import { runUsedConversationAdapter } from "./conversation-continuation.js";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -6,6 +6,17 @@ import { environmentLeases, heartbeatRuns, nativeRunFinalizations, type Db } fro
 import { hasNativeLocalProcessStop } from "./native-local-process-stop.js";
 import { hasRemoteTerminationReceipt } from "./remote-execution-termination.js";
 import { isCancelledNativeStartup } from "./cancelled-native-startup.js";
+
+/**
+ * A cancelled legacy run without a recorded process cannot prove its stop. Past
+ * this age that proof no longer protects anything, and waiting for it made every
+ * later pause of the agent hang (old 2026-12 runs, tradelab fork).
+ */
+export const LEGACY_STOP_PROOF_HORIZON_MS = 24 * 60 * 60_000;
+
+export function legacyStopProofExpired(run: { finishedAt: Date | null }, now = new Date()) {
+  return Boolean(run.finishedAt && now.getTime() - run.finishedAt.getTime() > LEGACY_STOP_PROOF_HORIZON_MS);
+}
 
 /** Cancellation changes admission. Process and lease evidence controls cleanup. */
 export async function agentExecutionsHaveStopped(db: Db, agentIds: string[]) {
@@ -36,6 +47,7 @@ export async function agentExecutionStopBlocker(db: Db, agentIds: string[]): Pro
   for (const coordinator of abandoned) {
     if (!coordinator.controllerPid || absent(coordinator.controllerPid)) continue;
     const observed = await readProcessStartedAt(coordinator.controllerPid).catch(() => null);
+    if (!observed && await isExitedWindowsProcess(coordinator.controllerPid)) continue;
     if (!observed || !coordinator.controllerProcessStartedAt ||
         new Date(observed).getTime() === coordinator.controllerProcessStartedAt.getTime()) return "native_controller_alive";
   }
@@ -49,9 +61,12 @@ export async function agentExecutionStopBlocker(db: Db, agentIds: string[]): Pro
     }
     let processAlive = Boolean(run.processPid && !absent(run.processPid));
     let groupAlive = Boolean(run.processGroupId && !absent(-run.processGroupId));
-    if (processAlive && run.processStartedAt) {
-      const observed = await readProcessStartedAt(run.processPid!).catch(() => null);
-      if (observed && new Date(observed).getTime() !== run.processStartedAt.getTime()) {
+    if (processAlive) {
+      const observed = run.processStartedAt ? await readProcessStartedAt(run.processPid!).catch(() => null) : null;
+      if (observed && run.processStartedAt && new Date(observed).getTime() !== run.processStartedAt.getTime()) {
+        processAlive = false;
+        if (run.processGroupId === run.processPid) groupAlive = false;
+      } else if (!observed && await isExitedWindowsProcess(run.processPid!)) {
         processAlive = false;
         if (run.processGroupId === run.processPid) groupAlive = false;
       }
@@ -61,7 +76,7 @@ export async function agentExecutionStopBlocker(db: Db, agentIds: string[]): Pro
     if (run.runtimeMode === "native" && !run.processPid && !run.processGroupId &&
         !await hasNativeLocalProcessStop(db, run.companyId, run.id) &&
         !await isCancelledNativeStartup(db, run, coordinators.find(row => row.runId === run.id))) return "native_stop_unproven";
-    if (run.runtimeMode === "legacy" && !run.processPid && !run.processGroupId &&
+    if (run.runtimeMode === "legacy" && !run.processPid && !run.processGroupId && !legacyStopProofExpired(run, now) &&
         (run.resultJson?.executionCancellation as Record<string, unknown> | undefined)?.state !== "acknowledged" &&
         !(run.executionStage === "settled" && !await runUsedConversationAdapter(db, run)) &&
         !await isCancelledNativeStartup(db, run, coordinators.find(row => row.runId === run.id))) return "legacy_stop_unproven";
